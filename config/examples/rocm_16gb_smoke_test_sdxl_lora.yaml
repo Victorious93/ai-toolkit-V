@@ -1,0 +1,70 @@
+---
+# Tiny SDXL LoRA smoke test for a 16 GB AMD RX 6800 XT (gfx1030) on ROCm.
+# This is a wiring check (about 20 steps), not a quality training recipe.
+# Edit folder_path below to a small folder of captioned images (image.jpg + image.txt).
+# Use optimizer adamw8 (toolkit-native 8-bit, no bitsandbytes). Do not use adamw8bit.
+# dtype is fp16 because RDNA2 often has poor or missing bf16 support.
+# Sampling is disabled so the run stays short and uses less VRAM.
+# Run after scripts/rocm/setup_rocm_6800xt.sh and scripts/rocm/smoke_test.py:
+#   python run.py config/examples/rocm_16gb_smoke_test_sdxl_lora.yaml
+job: extension
+config:
+  name: "rocm_16gb_smoke_test_sdxl_lora"
+  process:
+    - type: "sd_trainer"
+      training_folder: "output"
+      # PyTorch on ROCm still uses the cuda device alias.
+      device: cuda:0
+      network:
+        type: "lora"
+        linear: 16
+        linear_alpha: 16
+      save:
+        dtype: float16
+        save_every: 20
+        max_step_saves_to_keep: 1
+        push_to_hub: false
+      datasets:
+        - folder_path: "/path/to/images/folder"
+          caption_ext: "txt"
+          caption_dropout_rate: 0.0
+          shuffle_tokens: false
+          cache_latents_to_disk: true
+          resolution: [ 512 ]
+      train:
+        batch_size: 1
+        steps: 20
+        gradient_accumulation_steps: 1
+        train_unet: true
+        train_text_encoder: false
+        gradient_checkpointing: true
+        noise_scheduler: "ddpm"
+        optimizer: "adamw8"
+        lr: 1e-4
+        skip_first_sample: true
+        disable_sampling: true
+        dtype: fp16
+        ema_config:
+          use_ema: false
+      model:
+        name_or_path: "stabilityai/stable-diffusion-xl-base-1.0"
+        arch: "sdxl"
+        is_xl: true
+        dtype: fp16
+        low_vram: true
+      sample:
+        sampler: "ddpm"
+        sample_every: 10000
+        sample_start_step: 0
+        width: 512
+        height: 512
+        prompts:
+          - "a photo of a cat sitting on a wooden chair"
+        neg: "blurry, low quality"
+        seed: 42
+        walk_seed: false
+        guidance_scale: 7
+        sample_steps: 8
+meta:
+  name: "[name]"
+  version: "1.0"
