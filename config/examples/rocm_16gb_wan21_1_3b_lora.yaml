@@ -1,0 +1,75 @@
+---
+# Wan 2.1 T2V 1.3B LoRA for a 16 GB GPU, written with AMD RX 6800 XT (gfx1030) on ROCm in mind.
+# UNTESTED ON AMD. Not run on an RX 6800 XT or any other AMD GPU yet.
+# Based on config/examples/train_lora_wan21_1b_24gb.yaml.
+# - optimizer adamw8: the toolkit's own 8-bit AdamW, does not need bitsandbytes
+# - quantize + quantize_te + low_vram + gradient_checkpointing to fit 16 GB
+# - the 1.3B model is the smallest Wan video model; 14B Wan is not targeted here
+# - dtype bf16 matches the upstream Wan example; if bf16 fails on RDNA2
+#   (see scripts/rocm/smoke_test.py), try fp16
+# - edit folder_path to your dataset folder (images or video frames with .txt captions)
+job: extension
+config:
+  name: "rocm_16gb_wan21_1_3b_lora"
+  process:
+    - type: "sd_trainer"
+      training_folder: "output"
+      # PyTorch on ROCm still uses the cuda device alias.
+      device: cuda:0
+      network:
+        type: "lora"
+        linear: 32
+        linear_alpha: 32
+      save:
+        dtype: float16
+        save_every: 250
+        max_step_saves_to_keep: 4
+        push_to_hub: false
+      datasets:
+        - folder_path: "/path/to/images/folder"
+          caption_ext: "txt"
+          caption_dropout_rate: 0.05
+          shuffle_tokens: false
+          cache_latents_to_disk: true
+          resolution: [ 480 ]
+      train:
+        batch_size: 1
+        steps: 2000
+        gradient_accumulation: 1
+        train_unet: true
+        train_text_encoder: false
+        gradient_checkpointing: true
+        noise_scheduler: "flowmatch"
+        timestep_type: "sigmoid"
+        optimizer: "adamw8"
+        lr: 1e-4
+        optimizer_params:
+          weight_decay: 1e-4
+        ema_config:
+          use_ema: true
+          ema_decay: 0.99
+        dtype: bf16
+      model:
+        name_or_path: "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
+        arch: "wan21"
+        quantize: true
+        quantize_te: true
+        low_vram: true
+      sample:
+        sampler: "flowmatch"
+        sample_every: 250
+        sample_start_step: 0
+        width: 832
+        height: 480
+        num_frames: 17
+        fps: 15
+        prompts:
+          - "a cat sitting on a wooden chair, looking around"
+        neg: ""
+        seed: 42
+        walk_seed: true
+        guidance_scale: 5
+        sample_steps: 20
+meta:
+  name: "[name]"
+  version: "1.0"

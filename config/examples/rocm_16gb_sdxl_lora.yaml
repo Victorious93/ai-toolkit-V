@@ -1,0 +1,68 @@
+---
+# SDXL LoRA for a 16 GB GPU, written with AMD RX 6800 XT (gfx1030) on ROCm in mind.
+# UNTESTED ON AMD. Not run on an RX 6800 XT or any other AMD GPU yet.
+# Based on the existing example schema (see rocm_16gb_smoke_test_sdxl_lora.yaml).
+# - optimizer adamw8: the toolkit's own 8-bit AdamW, does not need bitsandbytes
+# - dtype fp16: RDNA2 often has weak or missing bf16 support
+# - resolution 1024 is native for SDXL; drop to [ 768 ] if you run out of VRAM
+# - edit folder_path to your captioned image folder (image.jpg + image.txt)
+job: extension
+config:
+  name: "rocm_16gb_sdxl_lora"
+  process:
+    - type: "sd_trainer"
+      training_folder: "output"
+      # PyTorch on ROCm still uses the cuda device alias.
+      device: cuda:0
+      network:
+        type: "lora"
+        linear: 16
+        linear_alpha: 16
+      save:
+        dtype: float16
+        save_every: 250
+        max_step_saves_to_keep: 4
+        push_to_hub: false
+      datasets:
+        - folder_path: "/path/to/images/folder"
+          caption_ext: "txt"
+          caption_dropout_rate: 0.05
+          shuffle_tokens: false
+          cache_latents_to_disk: true
+          resolution: [ 1024 ]
+      train:
+        batch_size: 1
+        steps: 1500
+        gradient_accumulation_steps: 1
+        train_unet: true
+        train_text_encoder: false
+        gradient_checkpointing: true
+        noise_scheduler: "ddpm"
+        optimizer: "adamw8"
+        lr: 1e-4
+        ema_config:
+          use_ema: true
+          ema_decay: 0.99
+        dtype: fp16
+      model:
+        name_or_path: "stabilityai/stable-diffusion-xl-base-1.0"
+        arch: "sdxl"
+        is_xl: true
+        dtype: fp16
+        low_vram: true
+      sample:
+        sampler: "ddpm"
+        sample_every: 250
+        sample_start_step: 0
+        width: 1024
+        height: 1024
+        prompts:
+          - "a photo of a cat sitting on a wooden chair"
+        neg: "blurry, low quality"
+        seed: 42
+        walk_seed: true
+        guidance_scale: 7
+        sample_steps: 20
+meta:
+  name: "[name]"
+  version: "1.0"

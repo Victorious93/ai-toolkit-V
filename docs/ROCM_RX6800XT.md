@@ -57,6 +57,23 @@ That job uses 20 steps, 512-pixel resolution, batch size 1, gradient checkpointi
 
 The venv lives at `.venv-rocm` and is gitignored. Do not commit it.
 
+## 16 GB example configs (untested on AMD)
+
+These are starting points for a 16 GB card such as the RX 6800 XT. **None of them has been run on an AMD GPU yet.** They use optimizer `adamw8` (the toolkit's own 8-bit AdamW), so they do not need bitsandbytes. Edit `folder_path` before running.
+
+| Config | Model | Notes |
+| --- | --- | --- |
+| [`config/examples/rocm_16gb_smoke_test_sdxl_lora.yaml`](../config/examples/rocm_16gb_smoke_test_sdxl_lora.yaml) | SDXL | 20-step wiring check, 512 px, sampling disabled |
+| [`config/examples/rocm_16gb_sdxl_lora.yaml`](../config/examples/rocm_16gb_sdxl_lora.yaml) | SDXL | 1500 steps, 1024 px, fp16, `low_vram`, gradient checkpointing |
+| [`config/examples/rocm_16gb_flux_lora.yaml`](../config/examples/rocm_16gb_flux_lora.yaml) | FLUX.1-dev | `quantize` + `low_vram` + gradient checkpointing, 512/768 px |
+| [`config/examples/rocm_16gb_wan21_1_3b_lora.yaml`](../config/examples/rocm_16gb_wan21_1_3b_lora.yaml) | Wan 2.1 T2V 1.3B | `quantize` + `quantize_te` + `low_vram`, 480 px, 17 sample frames |
+
+Run one like this:
+
+    python run.py config/examples/rocm_16gb_sdxl_lora.yaml
+
+Start with SDXL. If a run runs out of VRAM, lower the resolution or the sample size first, and include the error text when you report back.
+
 ## Expected output
 
 A successful smoke test should look roughly like this (names and numbers will differ):
