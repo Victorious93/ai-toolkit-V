@@ -542,6 +542,65 @@ def _filter_extras(extras):
     return kept
 
 
+def _normalize_req_name(name):
+    return name.strip().lower().replace("_", "-")
+
+
+def _requirement_name(line):
+    """Distribution name of a plain requirement line, or None."""
+    s = line.strip()
+    if not s or s.startswith(("#", "-")):
+        return None
+    name = s
+    for sep in ("==", ">=", "<=", "~=", "!=", "<", ">", "[", ";", " "):
+        name = name.split(sep)[0]
+    return _normalize_req_name(name) if name else None
+
+
+def filtered_requirements_text(spec):
+    """Flatten the spec's requirements file (following -r includes) and drop
+    the packages listed in spec.skip_requirements. Returns the text."""
+    skip = {_normalize_req_name(n) for n in spec.skip_requirements}
+    out = []
+    seen = set()
+
+    def scan(path):
+        path = os.path.abspath(path)
+        if path in seen or not os.path.isfile(path):
+            return
+        seen.add(path)
+        with open(path) as f:
+            for raw in f:
+                line = raw.rstrip("\n")
+                s = line.strip()
+                if s.startswith("-r "):
+                    scan(os.path.join(os.path.dirname(path), s[3:].strip()))
+                    continue
+                if _requirement_name(line) in skip:
+                    out.append("# skipped on %s: %s" % (spec.backend, s))
+                    continue
+                out.append(line)
+
+    scan(spec.requirements_path())
+    return "\n".join(out) + "\n"
+
+
+def _requirements_install_path(spec):
+    """Path to pass to pip -r: the spec's file, or a filtered copy."""
+    if not getattr(spec, "skip_requirements", None):
+        return spec.requirements_path()
+    import tempfile
+
+    fd, path = tempfile.mkstemp(prefix="aitk-req-%s-" % spec.backend, suffix=".txt")
+    with os.fdopen(fd, "w") as f:
+        f.write(filtered_requirements_text(spec))
+    info(
+        "Skipping %s in the requirements install on %s (installed separately as optional)."
+        % (", ".join(spec.skip_requirements), spec.backend)
+    )
+    return path
+
+
 def ensure_requirements(spec, dry_run=False, force=False):
     if not force and requirements_in_sync(spec):
         ok("Requirements already in sync.")
@@ -560,7 +619,15 @@ def ensure_requirements(spec, dry_run=False, force=False):
     info("Installing requirements from %s..." % spec.requirements_file)
     # find_links included: on Spark the requirements themselves resolve
     # self-built wheels (opencv, soxr, ...) from the spark wheel set
-    _pip_install(["-r", spec.requirements_path()] + find_links, dry_run=dry_run)
+    req_path = _requirements_install_path(spec)
+    try:
+        _pip_install(["-r", req_path] + find_links, dry_run=dry_run)
+    finally:
+        if req_path != spec.requirements_path():
+            try:
+                os.remove(req_path)
+            except OSError:
+                pass
     extras = _filter_extras(spec.extra_packages)
     if extras:
         info("Installing platform extras...")

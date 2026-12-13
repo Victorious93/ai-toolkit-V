@@ -147,6 +147,7 @@ class EnvSpec(object):
         torch_links=None,
         no_deps_packages=None,
         runtime_dll_dirs=None,
+        skip_requirements=None,
     ):
         self.backend = backend  # cu134 / cu130 / cu126 / rocm7.1 / mps / cpu
         self.torch_packages = torch_packages  # {name: version}
@@ -173,6 +174,11 @@ class EnvSpec(object):
         self.runtime_dll_dirs = runtime_dll_dirs or []
         # env vars every venv python needs (sitecustomize setdefault)
         self.runtime_env = {}
+        # requirement names (distribution names, case-insensitive) to leave out
+        # of the requirements install. Used on ROCm for bitsandbytes, which is
+        # installed separately as an optional package instead of being able to
+        # fail the whole requirements pass.
+        self.skip_requirements = skip_requirements or []
 
     def torch_args(self):
         args = ["%s==%s" % (k, v) for k, v in sorted(self.torch_packages.items())]
@@ -230,6 +236,7 @@ class EnvSpec(object):
             "torch_links": self.torch_links,
             "no_deps_packages": self.no_deps_packages,
             "runtime_dll_dirs": self.runtime_dll_dirs,
+            "skip_requirements": self.skip_requirements,
             "runtime_env": self.runtime_env,
         }
 
@@ -449,10 +456,19 @@ def _build_spec(detection, allow_cpu=False):
             torch_index=PYTORCH_INDEX + "rocm7.1",
             extra_packages=[TORCHCODEC],
             # runs on ROCm via the triton bundled with rocm torch
-            optional_packages=[FLA],
+            # bitsandbytes is installed one-by-one and only warns on failure
+            # (see skip_requirements below): its ROCm support is inconsistent,
+            # and the toolkit falls back to its own adamw8 optimizer when it
+            # is missing.
+            optional_packages=[FLA, "bitsandbytes"],
+            skip_requirements=["bitsandbytes"],
             notes=[
                 "AMD ROCm support is experimental and largely untested.",
                 "flash-attn / NATTEN prebuilt wheels are unavailable for ROCm.",
+                (
+                    "bitsandbytes is optional on ROCm: it is skipped in the requirements "
+                    "install and tried separately. If it is missing, adamw8bit falls back to adamw8."
+                ),
             ],
         )
 
