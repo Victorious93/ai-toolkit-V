@@ -1,6 +1,11 @@
 import torch
 
 
+def _is_rocm_build():
+    """True when this torch was built for AMD ROCm/HIP."""
+    return getattr(torch.version, "hip", None) is not None
+
+
 def get_optimizer(
         params,
         optimizer_type='adam',
@@ -61,7 +66,39 @@ def get_optimizer(
 
         optimizer = Adam8bit(params, lr=learning_rate, eps=1e-6, decouple=True, **optimizer_params)
     elif lower_type.endswith("8bit"):
-        import bitsandbytes
+        bitsandbytes = None
+        bnb_error = None
+        try:
+            import bitsandbytes
+        except Exception as e:  # noqa: BLE001 - ImportError, or a broken/CUDA-only build failing to load
+            bnb_error = e
+
+        if bitsandbytes is None:
+            # On ROCm, bitsandbytes is optional. adamw8bit / adam8bit fall back to
+            # the toolkit's own 8-bit Adam (toolkit/optimizers/adam8bit.py), which
+            # does not need bitsandbytes. Anything else still raises, with a hint.
+            if _is_rocm_build():
+                from toolkit.optimizers.adam8bit import Adam8bit
+
+                if lower_type == "adamw8bit":
+                    print(
+                        f"WARNING: optimizer '{optimizer_type}' needs bitsandbytes, which is not "
+                        f"available ({type(bnb_error).__name__}: {bnb_error}). "
+                        "ROCm detected: falling back to 'adamw8' (toolkit 8-bit AdamW)."
+                    )
+                    return Adam8bit(params, lr=learning_rate, eps=1e-6, decouple=True, **optimizer_params)
+                if lower_type == "adam8bit":
+                    print(
+                        f"WARNING: optimizer '{optimizer_type}' needs bitsandbytes, which is not "
+                        f"available ({type(bnb_error).__name__}: {bnb_error}). "
+                        "ROCm detected: falling back to 'adam8' (toolkit 8-bit Adam)."
+                    )
+                    return Adam8bit(params, lr=learning_rate, eps=1e-6, **optimizer_params)
+                raise ImportError(
+                    f"Optimizer '{optimizer_type}' needs bitsandbytes, which is not available "
+                    f"({type(bnb_error).__name__}: {bnb_error}). On ROCm use 'adamw8', 'adam8', or 'adamw'."
+                ) from bnb_error
+            raise bnb_error
 
         if lower_type == "adam8bit":
             return bitsandbytes.optim.Adam8bit(params, lr=learning_rate, eps=1e-6, **optimizer_params)
