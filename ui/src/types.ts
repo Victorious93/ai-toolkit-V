@@ -53,6 +53,8 @@ export interface CpuInfo {
 
 export interface GPUApiResponse {
   hasNvidiaSmi: boolean;
+  /** true when the stats came from AMD rocm-smi (fallback when nvidia-smi is missing) */
+  hasRocmSmi?: boolean;
   isMac: boolean;
   gpus: GpuInfo[];
   error?: string;
