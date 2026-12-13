@@ -61,18 +61,148 @@ def detect_nvidia():
     return {"gpus": gpus, "driver": driver, "cuda_version": cuda_version}
 
 
+def _rocm_tool(name):
+    """Find a ROCm tool on PATH or in the default /opt/rocm locations."""
+    found = which(name)
+    if found:
+        return found
+    for candidate in (
+        os.path.join("/opt/rocm/bin", name),
+        os.path.join("/opt/rocm/libexec/rocm_smi", name),
+    ):
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _card_index(key):
+    m = re.search(r"(\d+)$", key)
+    return int(m.group(1)) if m else 0
+
+
+def _pick(card, *needles):
+    """First value whose key contains all needles (case-insensitive)."""
+    for key, value in card.items():
+        low = key.lower()
+        if all(n in low for n in needles):
+            return value
+    return None
+
+
+def _parse_rocm_smi_json(text):
+    """Parse `rocm-smi --showproductname --showmeminfo vram --json`.
+
+    Returns a list of {index, name, memory, memory_bytes, gfx}. Key names
+    differ slightly between rocm-smi versions, so keys are matched loosely.
+    """
+    import json
+
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    gpus = []
+    for key in sorted(data, key=_card_index):
+        card = data[key]
+        if not key.lower().startswith("card") or not isinstance(card, dict):
+            continue
+        name = (
+            _pick(card, "card series")
+            or _pick(card, "card model")
+            or _pick(card, "device name")
+            or "AMD GPU"
+        )
+        gfx = _pick(card, "gfx version") or _pick(card, "gfx")
+        total = _pick(card, "vram total memory")
+        mem_bytes = None
+        try:
+            mem_bytes = int(str(total).strip()) if total is not None else None
+        except ValueError:
+            mem_bytes = None
+        gpu = {
+            "index": _card_index(key),
+            "name": str(name).strip(),
+            "memory": ("%d MiB" % (mem_bytes // (1024 * 1024))) if mem_bytes else None,
+            "memory_bytes": mem_bytes,
+            "gfx": str(gfx).strip() if gfx else None,
+        }
+        gpus.append(gpu)
+    return gpus
+
+
+def _parse_rocminfo(text):
+    """Parse GPU agents from rocminfo: returns [{name, gfx}]."""
+    gpus = []
+    for block in re.split(r"\*{3,}\s*\n\s*Agent\s+\d+", text):
+        name_m = re.search(r"^\s*Name:\s*(\S+)", block, re.MULTILINE)
+        type_m = re.search(r"^\s*Device Type:\s*(\S+)", block, re.MULTILINE)
+        if not name_m or not type_m or type_m.group(1).upper() != "GPU":
+            continue
+        marketing = re.search(r"^\s*Marketing Name:\s*(.+)$", block, re.MULTILINE)
+        gfx = name_m.group(1).strip()
+        # gfx names can carry feature suffixes like gfx1030:sramecc-
+        gfx = gfx.split(":")[0]
+        gpus.append(
+            {
+                "name": marketing.group(1).strip() if marketing else gfx,
+                "gfx": gfx if gfx.startswith("gfx") else None,
+            }
+        )
+    return gpus
+
+
 def detect_rocm():
-    """Returns dict if an AMD ROCm stack is present, else None."""
+    """Returns dict if an AMD ROCm stack is present, else None.
+
+    Each GPU entry carries name, memory (MiB string, like nvidia-smi),
+    memory_bytes and gfx (e.g. gfx1030) when the tools report them.
+    """
     if not IS_LINUX:
         return None
-    smi = which("rocm-smi")
-    if not smi and not os.path.isdir("/opt/rocm"):
+    smi = _rocm_tool("rocm-smi")
+    rocminfo = _rocm_tool("rocminfo")
+    if not smi and not rocminfo and not os.path.isdir("/opt/rocm"):
         return None
+
     gpus = []
-    out = _run_quiet([smi, "--showproductname"]) if smi else None
-    if out:
-        for m in re.finditer(r"Card [Ss]eries:\s*(.+)", out):
-            gpus.append({"name": m.group(1).strip()})
+    if smi:
+        out = _run_quiet([smi, "--showproductname", "--showmeminfo", "vram", "--json"])
+        if out:
+            gpus = _parse_rocm_smi_json(out)
+        if not gpus:
+            # older rocm-smi without --json: names only
+            out = _run_quiet([smi, "--showproductname"])
+            if out:
+                for i, m in enumerate(re.finditer(r"Card [Ss]eries:\s*(.+)", out)):
+                    gpus.append(
+                        {
+                            "index": i,
+                            "name": m.group(1).strip(),
+                            "memory": None,
+                            "memory_bytes": None,
+                            "gfx": None,
+                        }
+                    )
+
+    if rocminfo and (not gpus or any(g.get("gfx") is None for g in gpus)):
+        agents = _parse_rocminfo(_run_quiet([rocminfo]) or "")
+        if not gpus:
+            for i, a in enumerate(agents):
+                gpus.append(
+                    {
+                        "index": i,
+                        "name": a["name"],
+                        "memory": None,
+                        "memory_bytes": None,
+                        "gfx": a["gfx"],
+                    }
+                )
+        else:
+            for g, a in zip(gpus, agents):
+                if g.get("gfx") is None:
+                    g["gfx"] = a["gfx"]
     return {"gpus": gpus}
 
 

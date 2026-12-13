@@ -3,6 +3,7 @@ import { promisify } from 'util';
 import os from 'os';
 import si from 'systeminformation';
 import { loadMacstats } from '@/server/macstats';
+import { getRocmGpuInfo } from '@/server/rocmGpu';
 import { createLoadSampler, readCpuTemperature, readMemory } from '@/server/cpuStats';
 import { CpuInfo, GpuInfo, GPUApiResponse, MonitorHistoryPoint, MonitorInit, MonitorSample } from '@/types';
 import { historyPointFromSample, MONITOR_HISTORY_LENGTH, MONITOR_TICK_MS } from '@/utils/monitorSample';
@@ -138,6 +139,10 @@ class SystemMonitor {
   private nvStdoutBuffer = '';
   private nvFlushTimer: NodeJS.Timeout | null = null;
   private nvUnavailable = false;
+  // AMD ROCm fallback, used once nvidia-smi is known to be missing
+  private rocmActive = false;
+  private rocmInFlight = false;
+  private lastRocmAt = 0;
   private nvReaped = false;
   private nvEverGotLine = false;
   private nvOneShotMode = false;
@@ -208,6 +213,8 @@ class SystemMonitor {
     try {
       if (this.isMac) {
         this.latestGpu = this.sampleMacGpu();
+      } else if (this.rocmActive) {
+        await this.sampleRocm();
       } else if (this.nvOneShotMode) {
         await this.sampleNvOneShot();
       } else {
@@ -479,6 +486,29 @@ class SystemMonitor {
     this.nvBatch = [];
   }
 
+  private async sampleRocm(): Promise<void> {
+    // rocm-smi is a one-shot process; don't spawn it on every 500 ms tick
+    if (this.rocmInFlight || Date.now() - this.lastRocmAt < 2000) return;
+    this.rocmInFlight = true;
+    try {
+      const rocm = await getRocmGpuInfo();
+      this.lastRocmAt = Date.now();
+      if (rocm) {
+        this.latestGpu = rocm;
+      } else {
+        this.rocmActive = false;
+        this.latestGpu = {
+          hasNvidiaSmi: false,
+          isMac: false,
+          gpus: [],
+          error: 'nvidia-smi not found or not accessible (and no AMD ROCm GPUs found via rocm-smi)',
+        };
+      }
+    } finally {
+      this.rocmInFlight = false;
+    }
+  }
+
   private nvWatchdog(): void {
     if (this.nvUnavailable || !this.nvChild) return;
     if (Date.now() - this.lastNvLineAt <= NV_WATCHDOG_MS) return;
@@ -516,6 +546,8 @@ class SystemMonitor {
 
   private markNvUnavailable(): void {
     this.nvUnavailable = true;
+    // No nvidia-smi: try AMD ROCm on the next ticks before giving up.
+    this.rocmActive = true;
     this.latestGpu = {
       hasNvidiaSmi: false,
       isMac: false,

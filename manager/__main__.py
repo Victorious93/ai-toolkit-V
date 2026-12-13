@@ -51,6 +51,16 @@ def cmd_detect(args):
         if detection["nvidia"]:
             for gpu in detection["nvidia"]["gpus"]:
                 info("gpu: %s (%s)" % (gpu["name"], gpu["memory"]))
+        if detection["rocm"]:
+            for gpu in detection["rocm"]["gpus"]:
+                info(
+                    "gpu: %s (%s, %s)"
+                    % (
+                        gpu.get("name"),
+                        gpu.get("memory") or "VRAM unknown",
+                        gpu.get("gfx") or "gfx unknown",
+                    )
+                )
 
 
 def cmd_install(args):

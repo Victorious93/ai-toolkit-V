@@ -4,6 +4,7 @@ import { promisify } from 'util';
 import os from 'os';
 import { cached } from '@/server/apiCache';
 import { loadMacstats } from '@/server/macstats';
+import { getRocmGpuInfo } from '@/server/rocmGpu';
 
 const execAsync = promisify(exec);
 
@@ -135,11 +136,16 @@ async function getGpuInfo() {
   const hasNvidiaSmi = await checkNvidiaSmi(isWindows);
 
   if (!hasNvidiaSmi) {
+    // AMD ROCm fallback: same response shape, from rocm-smi JSON
+    const rocm = await getRocmGpuInfo();
+    if (rocm) {
+      return rocm;
+    }
     return {
       hasNvidiaSmi: false,
       isMac: false,
       gpus: [],
-      error: 'nvidia-smi not found or not accessible',
+      error: 'nvidia-smi not found or not accessible (and no AMD ROCm GPUs found via rocm-smi)',
     };
   }
 

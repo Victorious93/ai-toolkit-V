@@ -56,7 +56,20 @@ def run_doctor():
             % (names, d["nvidia"]["driver"], d["nvidia"]["cuda_version"]),
         )
     elif d["rocm"]:
-        _check("gpu", True, "AMD ROCm (experimental)")
+        gpus = d["rocm"].get("gpus") or []
+        if gpus:
+            names = ", ".join(
+                "%s%s%s"
+                % (
+                    g.get("name") or "AMD GPU",
+                    " (%s)" % g["memory"] if g.get("memory") else "",
+                    ", %s" % g["gfx"] if g.get("gfx") else "",
+                )
+                for g in gpus
+            )
+        else:
+            names = "AMD ROCm found, but no GPU details from rocm-smi / rocminfo"
+        _check("gpu", True, "AMD ROCm (experimental): %s" % names)
     elif d["backend"] == "mps":
         _check("gpu", True, "Apple Silicon (MPS)")
     else:
@@ -96,25 +109,42 @@ def run_doctor():
             )
         except RuntimeError as e:
             _check("torch stack pins", False, str(e))
-        if torch and d["backend"] == "cuda":
+        if torch and d["backend"] in ("cuda", "rocm"):
+            # PyTorch on ROCm also uses the torch.cuda API.
+            is_rocm = d["backend"] == "rocm"
+            code = (
+                "import torch\n"
+                "print(torch.cuda.is_available())\n"
+                "print(getattr(torch.version, 'hip', None))\n"
+                "print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')\n"
+            )
             try:
                 out = subprocess.run(
-                    [
-                        venv_python(),
-                        "-c",
-                        "import torch; print(torch.cuda.is_available())",
-                    ],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
+                    [venv_python(), "-c", code],
+                    capture_output=True,
                     timeout=120,
                     env=clean_env(),
                 )
-                avail = out.stdout.decode().strip() == "True"
-                _check(
-                    "torch sees gpu",
-                    avail,
-                    "" if avail else "torch.cuda.is_available() is False",
-                )
+                lines = out.stdout.decode().strip().splitlines()
+                avail = bool(lines) and lines[0].strip() == "True"
+                detail = ""
+                if avail and is_rocm:
+                    hip = lines[1].strip() if len(lines) > 1 else ""
+                    dev = lines[2].strip() if len(lines) > 2 else ""
+                    detail = "%s (torch HIP %s)" % (dev or "ROCm GPU", hip or "unknown")
+                    if hip in ("", "None"):
+                        detail += " — this torch build does not report HIP; is it the ROCm wheel?"
+                elif not avail:
+                    detail = "torch.cuda.is_available() is False"
+                    if is_rocm:
+                        detail += (
+                            " (ROCm: check the driver, render/video group membership, "
+                            "and HSA_OVERRIDE_GFX_VERSION=10.3.0 for RX 6800 XT)"
+                        )
+                    err = out.stderr.decode().strip().splitlines()
+                    if err:
+                        detail += ": " + err[-1]
+                _check("torch sees gpu", avail, detail)
             except (OSError, subprocess.TimeoutExpired):
                 _check("torch sees gpu", False, "could not query")
 

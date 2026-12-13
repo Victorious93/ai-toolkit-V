@@ -134,6 +134,8 @@ The manager and the NVIDIA Docker image install prebuilt **CUDA** flash-attn and
 
 `ui/src/app/api/gpu/route.ts` uses `nvidia-smi` (and a Mac `system_profiler` fallback). On a 6800 XT the UI will likely report that nvidia-smi is missing even when ROCm training works. Use `rocm-smi` in a terminal, or the smoke test, to read VRAM and utilization. `manager doctor` also only runs `torch.cuda.is_available()` on the CUDA backend path; on ROCm it currently prints "AMD ROCm (experimental)" without that check.
 
+The AMD GPU visibility change on this fork adds an AMD `rocm-smi` fallback for the UI GPU monitor and makes `manager detect` / `manager doctor` report the AMD GPU name, VRAM, and gfx arch, with a ROCm `torch.cuda.is_available()` check in doctor. See the pull requests on Victorious93/ai-toolkit-V.
+
 ### fp16 vs bf16
 
 RDNA2 often has weak or missing bfloat16 support. The smoke test tries fp32, fp16, and bf16 and reports each result. The SDXL example uses `fp16`. If fp16 matmul fails, stop and send the paste-back block before trying to train.
