@@ -1,0 +1,83 @@
+name: CI
+
+# Lightweight, CPU-only checks for the Victorious fork. No PyTorch, CUDA or
+# ROCm wheels are installed, and nothing here runs on a GPU.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-checks:
+    name: Python checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test-only dependency (pyyaml)
+        run: python -m pip install --disable-pip-version-check pyyaml
+
+      - name: Compile Python sources
+        run: |
+          python -m py_compile manager/*.py scripts/rocm/*.py toolkit/optimizer.py
+          bash -n scripts/rocm/setup_rocm_6800xt.sh
+
+      - name: Validate ROCm 16 GB example configs (YAML syntax)
+        run: |
+          python - <<'PY'
+          import glob, sys, yaml
+          files = sorted(glob.glob("config/examples/rocm_16gb_*.yaml"))
+          if not files:
+              sys.exit("no config/examples/rocm_16gb_*.yaml files found")
+          for path in files:
+              with open(path) as f:
+                  yaml.safe_load(f)
+              print("ok", path)
+          PY
+
+      - name: ROCm helper unit tests (CPU only, mocked)
+        run: python -m unittest discover -s tests -v
+
+  ui-build:
+    name: UI build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      # Typecheck before the build: next build writes .next/types, and those
+      # generated route types currently fail tsc --noEmit on upstream code.
+      - name: Typecheck UI
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Build UI (worker tsc + next build)
+        run: npm run build
