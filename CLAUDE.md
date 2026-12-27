@@ -21,7 +21,12 @@ Making it work on an **AMD RX 6800 XT (16 GB, gfx1030) with ROCm**. The living g
 
 ## Build and test
 
-There is no CI that builds or tests anything; the only workflow closes stale issues. Before a PR, at least run `python -m py_compile` on changed Python files, and in `ui/` `npm ci` and `npm run build`.
+`.github/workflows/ci.yml` runs on every push and pull request to `main`. It is CPU-only and installs no PyTorch, CUDA or ROCm wheels:
+
+- **Python checks**: `python -m py_compile` on `manager/`, `scripts/rocm/*.py` and `toolkit/optimizer.py`, `bash -n` on the ROCm setup script, YAML validation of `config/examples/rocm_16gb_*.yaml`, and `python -m unittest discover -s tests -v`. The tests in `tests/test_rocm_helpers.py` cover the bitsandbytes filtering, the ROCm optimizer fallback, the rocm-smi / rocminfo parsers and the `adamw8` setting in the 16 GB configs, using mocks and canned tool output.
+- **UI build**: in `ui/`, `npm ci`, `npx prisma generate`, `npm run build` and `npx tsc --noEmit -p tsconfig.json`.
+
+Before a PR, run the same commands locally. Passing CI does not mean anything ran on an AMD GPU.
 
 ## Where it stands
 
