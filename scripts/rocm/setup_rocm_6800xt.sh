@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ROCm smoke-test environment for an AMD RX 6800 XT (gfx1030, 16 GB) on Linux.
-# This is a dedicated setup path for Don's card. It does not replace the
+# This is a dedicated setup path for this card. It does not replace the
 # in-repo AI Toolkit Manager, and it is not a GPU runtime test by itself.
 #
 # Pins match manager/spec.py: torch 2.13.0 / torchvision 0.28.0 /
